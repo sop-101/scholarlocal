@@ -1051,6 +1051,65 @@ footer { margin-top: auto; background: var(--maroon-950); color: var(--paper); b
 .footer-inner strong { font-family: var(--serif); font-size: 19px; }
 .footer-inner span, .footer-inner p { color: #c9b5b9; font-size: 12px; }
 
+/* ScholarLocal dropdown  */
+
+.advanced-row .ts-wrapper { width: 100%; }
+
+.advanced-row .ts-wrapper.single .ts-control {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 32px 0 10px;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--cream);
+  color: var(--ink-700);
+  box-shadow: none;
+  cursor: pointer;
+}
+.advanced-row .ts-wrapper.single .ts-control .item { color: var(--ink-700); }
+
+.advanced-row .ts-wrapper.single.focus .ts-control,
+.advanced-row .ts-wrapper.single.dropdown-active .ts-control {
+  border-color: var(--maroon-800);
+  box-shadow: 0 0 0 3px var(--maroon-100);
+}
+
+.advanced-row .ts-wrapper.single .ts-control::after {
+  border-color: var(--maroon-800) transparent transparent transparent;
+}
+.advanced-row .ts-wrapper.single.dropdown-active .ts-control::after {
+  border-color: transparent transparent var(--maroon-800) transparent;
+}
+
+/* open list (rendered on <body>, so not scoped to .advanced-row) */
+.ts-dropdown {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  box-shadow: 0 12px 30px rgba(48, 36, 28, 0.18);
+  margin-top: 4px;
+  overflow: hidden;
+  z-index: 1000;
+  font-family: var(--sans);
+}
+.ts-dropdown .option {
+  padding: 10px 14px;
+  color: var(--ink-700);
+  cursor: pointer;
+}
+.ts-dropdown .option.selected {
+  background: var(--gold-100);
+  color: var(--maroon-800);
+  font-weight: 700;
+}
+.ts-dropdown .option.active,
+.ts-dropdown .option.selected.active {
+  background: var(--maroon-800);
+  color: var(--paper);
+}
+
 /* Responsive Breakpoints (Desktop >= 1280px, Tablet 768-1279px, Mobile >= 360px) */
 @media (max-width: 900px) {
   .nav-shell { flex-direction: column; align-items: flex-start; padding: 15px 0 0; gap: 10px; }
