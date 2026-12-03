@@ -12,7 +12,7 @@ $activeNav = 'home';
 require __DIR__ . '/includes/header.php';
 ?>
 <link href="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/css/tom-select.default.min.css" rel="stylesheet">
-<link href="<?= e(url('assets/css/dropdown.css')) ?>" rel="stylesheet">
+<link href="<?= e(url('assets/css/style.css')) ?>" rel="stylesheet">
 <main>
     <section class="hero">
         <div class="hero-inner">
