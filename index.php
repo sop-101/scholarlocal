@@ -11,6 +11,8 @@ $pageTitle = 'ScholarLocal · PUP Institute of Technology Research Repository';
 $activeNav = 'home';
 require __DIR__ . '/includes/header.php';
 ?>
+<link href="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/css/tom-select.default.min.css" rel="stylesheet">
+<link href="<?= e(url('assets/css/dropdown.css')) ?>" rel="stylesheet">
 <main>
     <section class="hero">
         <div class="hero-inner">
@@ -33,7 +35,7 @@ require __DIR__ . '/includes/header.php';
                     <span>Refine your search</span>
                     <label>
                         <span class="sr-only">Publication year</span>
-                        <select name="year">
+                        <select name="year" id="year-filter" class="fancy-select">
                             <option value="">All years</option>
                             <?php foreach ($years as $y): ?>
                                 <option value="<?= (int) $y ?>"><?= (int) $y ?></option>
@@ -42,7 +44,7 @@ require __DIR__ . '/includes/header.php';
                     </label>
                     <label>
                         <span class="sr-only">Diploma program</span>
-                        <select name="program">
+                        <select name="program" id="program-filter" class="fancy-select">
                             <option value="">All diploma programs</option>
                             <?php foreach (ITECH_PROGRAMS as $code => $label): ?>
                                 <option value="<?= e($code) ?>"><?= e($label) ?></option>
@@ -94,4 +96,15 @@ require __DIR__ . '/includes/header.php';
         </div>
     </section>
 </main>
+
+<script src="https://cdn.jsdelivr.net/npm/tom-select@2.3.1/dist/js/tom-select.complete.min.js"></script>
+<script>
+document.querySelectorAll('select.fancy-select').forEach(function (el) {
+    new TomSelect(el, {
+        controlInput: null,
+        allowEmptyOption: true,
+        dropdownParent: 'body'
+    });
+});
+</script>
 <?php require __DIR__ . '/includes/footer.php'; ?>
