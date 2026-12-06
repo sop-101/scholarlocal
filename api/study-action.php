@@ -1,0 +1,72 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Admin study lifecycle actions: update review_status (approved/pending/revision) or delete study.
+ */
+require_once dirname(__DIR__) . '/includes/auth.php';
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    exit('Method Not Allowed');
+}
+
+$admin = require_admin();
+if (!verify_csrf($_POST['csrf_token'] ?? '')) {
+    http_response_code(403);
+    exit('Invalid CSRF token.');
+}
+
+$pdo = get_db();
+$action = (string) ($_POST['action'] ?? '');
+$studyId = (int) ($_POST['study_id'] ?? 0);
+
+if ($studyId <= 0) {
+    header('Location: ' . url('admin/index.php?section=repository&notice=invalid'));
+    exit;
+}
+
+$stmt = $pdo->prepare('SELECT id, title, pdf_filename FROM studies WHERE id = ? LIMIT 1');
+$stmt->execute([$studyId]);
+$study = $stmt->fetch();
+
+if (!$study) {
+    header('Location: ' . url('admin/index.php?section=repository&notice=invalid'));
+    exit;
+}
+
+if ($action === 'set_status') {
+    $newStatus = (string) ($_POST['review_status'] ?? '');
+    if (!in_array($newStatus, ['approved', 'pending', 'revision'], true)) {
+        header('Location: ' . url('admin/index.php?section=repository&notice=invalid'));
+        exit;
+    }
+
+    $upd = $pdo->prepare('UPDATE studies SET review_status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?');
+    $upd->execute([$newStatus, $studyId]);
+
+    log_audit((int) $admin['id'], 'STUDY_STATUS_' . strtoupper($newStatus), 'study', $studyId, "Updated status for {$study['title']}");
+    header('Location: ' . url('admin/index.php?section=repository&notice=status_updated'));
+    exit;
+}
+
+if ($action === 'delete') {
+    // Delete associated uploaded PDF if present and not a shared path
+    if (!empty($study['pdf_filename'])) {
+        $safeFile = basename((string) $study['pdf_filename']);
+        $filePath = UPLOAD_DIR . '/' . $safeFile;
+        if (is_file($filePath) && is_writable($filePath)) {
+            @unlink($filePath);
+        }
+    }
+
+    $del = $pdo->prepare('DELETE FROM studies WHERE id = ?');
+    $del->execute([$studyId]);
+
+    log_audit((int) $admin['id'], 'STUDY_DELETED', 'study', $studyId, "Deleted {$study['title']}");
+    header('Location: ' . url('admin/index.php?section=repository&notice=deleted'));
+    exit;
+}
+
+http_response_code(400);
+exit('Unknown action.');

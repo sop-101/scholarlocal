@@ -5,6 +5,27 @@ declare(strict_types=1);
  * Lightweight PDF text extraction with graceful fallback for scanned PDFs.
  * Uses `pdftotext` if available on the host, or extracts uncompressed/FlateDecode text streams in pure PHP.
  */
+function pdf_unescape_literal(string $str): string
+{
+    return strtr($str, [
+        '\\('  => '(',
+        '\\)'  => ')',
+        '\\\\' => '\\',
+        '\\n'  => ' ',
+        '\\r'  => ' ',
+        '\\t'  => ' ',
+    ]);
+}
+
+function pdf_shell_exec_available(): bool
+{
+    if (!function_exists('shell_exec')) {
+        return false;
+    }
+    $disabled = array_map('trim', explode(',', (string) ini_get('disable_functions')));
+    return !in_array('shell_exec', $disabled, true);
+}
+
 function extract_pdf_text(string $filePath): string
 {
     if (!is_file($filePath) || !is_readable($filePath)) {
@@ -12,13 +33,14 @@ function extract_pdf_text(string $filePath): string
     }
 
     // 1. Try poppler pdftotext if shell_exec is enabled on the server
-    if (function_exists('shell_exec')) {
+    if (pdf_shell_exec_available()) {
         $escaped = escapeshellarg($filePath);
         $bin = trim((string) @shell_exec('command -v pdftotext 2>/dev/null'));
         if ($bin !== '') {
-            $text = @shell_exec("{$bin} -enc UTF-8 {$escaped} - 2>/dev/null");
+            $text = @shell_exec(escapeshellarg($bin) . " -enc UTF-8 {$escaped} - 2>/dev/null");
             if (is_string($text) && trim($text) !== '') {
-                return trim(preg_replace('/\s+/', ' ', $text) ?? '');
+                $clean = trim(preg_replace('/\s+/', ' ', $text) ?? '');
+                return mb_substr($clean, 0, 50000);
             }
         }
     }
@@ -38,16 +60,16 @@ function extract_pdf_text(string $filePath): string
             }
             $chunk = $decoded !== false ? $decoded : $stream;
 
-            // Extract text inside PDF Tj / TJ operators
-            if (preg_match_all('/\(([^()]*)\)\s*Tj/s', $chunk, $tj)) {
+            // Extract text inside PDF Tj / TJ operators (handles escaped parentheses)
+            if (preg_match_all('/\(((?:\\\\.|[^\\\\()])*)\)\s*Tj/s', $chunk, $tj)) {
                 foreach ($tj[1] as $str) {
-                    $extracted[] = $str;
+                    $extracted[] = pdf_unescape_literal($str);
                 }
             }
             if (preg_match_all('/\[(.*?)\]\s*TJ/s', $chunk, $tjArr)) {
                 foreach ($tjArr[1] as $inner) {
-                    if (preg_match_all('/\(([^()]*)\)/', $inner, $sub)) {
-                        $extracted[] = implode('', $sub[1]);
+                    if (preg_match_all('/\(((?:\\\\.|[^\\\\()])*)\)/s', $inner, $sub)) {
+                        $extracted[] = pdf_unescape_literal(implode('', $sub[1]));
                     }
                 }
             }

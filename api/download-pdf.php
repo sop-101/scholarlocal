@@ -10,9 +10,18 @@ if (!$user) {
 }
 
 $studyId = (int) ($_GET['study_id'] ?? 0);
+if ($studyId <= 0) {
+    http_response_code(400);
+    exit('Invalid study ID.');
+}
+
 $pdo = get_db();
 
-$stmt = $pdo->prepare("SELECT * FROM studies WHERE id = ? AND review_status = 'approved' LIMIT 1");
+if (is_admin($user)) {
+    $stmt = $pdo->prepare('SELECT * FROM studies WHERE id = ? LIMIT 1');
+} else {
+    $stmt = $pdo->prepare("SELECT * FROM studies WHERE id = ? AND review_status = 'approved' LIMIT 1");
+}
 $stmt->execute([$studyId]);
 $study = $stmt->fetch();
 
@@ -41,8 +50,13 @@ if (!is_file($filePath) || !is_readable($filePath)) {
 
 log_audit((int) $user['id'], 'PDF_DOWNLOADED', 'study', $studyId, "Downloaded {$safeFile}");
 
+if (ob_get_level() > 0) {
+    ob_end_clean();
+}
+
+$cleanHeaderName = preg_replace('/[^a-zA-Z0-9._-]/', '_', $safeFile) ?: 'document.pdf';
 header('Content-Type: application/pdf');
-header('Content-Disposition: attachment; filename="' . $safeFile . '"');
+header('Content-Disposition: attachment; filename="' . $cleanHeaderName . '"');
 header('Content-Length: ' . (string) filesize($filePath));
 header('Cache-Control: private, no-store, max-age=0');
 header('X-Content-Type-Options: nosniff');

@@ -27,6 +27,7 @@ function get_db(): PDO
         $needsInit = !file_exists(SQLITE_PATH) || filesize(SQLITE_PATH) === 0;
         $pdo = new PDO('sqlite:' . SQLITE_PATH, null, null, $options);
         $pdo->exec('PRAGMA foreign_keys = ON;');
+        $pdo->exec('PRAGMA busy_timeout = 5000;');
         if ($needsInit) {
             $schemaFile = dirname(__DIR__) . '/database/schema.sqlite.sql';
             if (is_file($schemaFile)) {

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 $pageTitle = $pageTitle ?? APP_NAME . ' · ' . APP_SUBTITLE;
 $activeNav = $activeNav ?? '';
+$extraHead = $extraHead ?? '';
 $user = current_user();
 ?>
 <!DOCTYPE html>
@@ -15,6 +16,7 @@ $user = current_user();
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
+    <?= $extraHead ?>
     <link rel="stylesheet" href="<?= e(url('assets/css/style.css')) ?>">
 </head>
 <body>
@@ -37,9 +39,9 @@ $user = current_user();
                     <a class="nav-link <?= $activeNav === 'admin' ? 'active' : '' ?>" href="<?= e(url('admin/index.php')) ?>">Admin Panel</a>
                 <?php endif; ?>
                 <?php if ($user): ?>
-                    <a class="login-nav" href="<?= e(url('login.php')) ?>">
+                    <a class="login-nav <?= $activeNav === 'account' ? 'active' : '' ?>" href="<?= e(url('account.php')) ?>" title="Account &amp; Download Requests">
                         <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
-                        <?= e(explode(' ', $user['full_name'])[0]) ?>
+                        <?= e(explode(' ', trim($user['full_name']))[0] ?: 'Account') ?>
                     </a>
                 <?php else: ?>
                     <a class="login-nav" href="<?= e(url('login.php')) ?>">

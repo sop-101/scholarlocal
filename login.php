@@ -5,9 +5,19 @@ require_once __DIR__ . '/includes/auth.php';
 
 $pdo = get_db();
 $user = current_user();
-$mode = ($_GET['mode'] ?? 'login') === 'register' ? 'register' : 'login';
+$selfRegEnabled = is_setting_enabled('student_self_registration', true);
+$mode = (($_GET['mode'] ?? 'login') === 'register' && $selfRegEnabled) ? 'register' : 'login';
+$next = safe_redirect_path((string) ($_GET['next'] ?? $_POST['next'] ?? ''), 'index.php');
 $message = '';
 $messageType = 'error';
+
+// Preserve form inputs across validation errors
+$form = [
+    'full_name'  => '',
+    'student_id' => '',
+    'program'    => '',
+    'email'      => '',
+];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verify_csrf($_POST['csrf_token'] ?? '')) {
@@ -16,64 +26,71 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $action = (string) ($_POST['action'] ?? 'login');
 
         if ($action === 'register') {
-            $mode = 'register';
-            $fullName = trim((string) ($_POST['full_name'] ?? ''));
-            $studentId = strtoupper(trim((string) ($_POST['student_id'] ?? '')));
-            $program = (string) ($_POST['program'] ?? '');
-            $email = strtolower(trim((string) ($_POST['email'] ?? '')));
-            $password = (string) ($_POST['password'] ?? '');
-            $consent = !empty($_POST['privacy_consent']);
-
-            if (mb_strlen($fullName) < 3 || mb_strlen($studentId) < 5) {
-                $message = 'Enter your full name and valid PUP student ID.';
-            } elseif (!array_key_exists($program, ITECH_PROGRAMS)) {
-                $message = 'Select your diploma program.';
-            } elseif (!is_valid_pup_email($email)) {
-                $message = 'Use a valid PUP institutional email address (@iskolarngbayan.pup.edu.ph or @pup.edu.ph).';
-            } elseif (strlen($password) < 8) {
-                $message = 'Use a password with at least eight characters.';
-            } elseif (!$consent) {
-                $message = 'Please accept the Data Privacy Notice to create an account.';
+            if (!$selfRegEnabled) {
+                $mode = 'login';
+                $message = 'Self-registration is currently disabled by the repository administrator.';
             } else {
-                $role = str_ends_with($email, '@pup.edu.ph') ? 'faculty' : 'student';
-                $hash = password_hash($password, PASSWORD_BCRYPT);
-                try {
-                    $stmt = $pdo->prepare(
-                        'INSERT INTO users (full_name, student_id, program, email, password_hash, role, account_status) VALUES (?, ?, ?, ?, ?, ?, ?)'
-                    );
-                    $stmt->execute([$fullName, $studentId, $program, $email, $hash, $role, 'active']);
-                    $newId = (int) $pdo->lastInsertId();
-                    session_regenerate_id(true);
-                    $_SESSION['user_id'] = $newId;
-                    $_SESSION['user_role'] = $role;
-                    log_audit($newId, 'USER_REGISTERED', 'user', $newId, "Registered {$role} account");
-                    header('Location: ' . url('index.php'));
-                    exit;
-                } catch (PDOException $ex) {
-                    $message = 'An account with that email or student ID already exists.';
+                $mode = 'register';
+                $form['full_name'] = trim((string) ($_POST['full_name'] ?? ''));
+                $form['student_id'] = strtoupper(trim((string) ($_POST['student_id'] ?? '')));
+                $form['program'] = (string) ($_POST['program'] ?? '');
+                $form['email'] = strtolower(trim((string) ($_POST['email'] ?? '')));
+                $password = (string) ($_POST['password'] ?? '');
+                $consent = !empty($_POST['privacy_consent']);
+
+                if (mb_strlen($form['full_name']) < 3 || mb_strlen($form['student_id']) < 5) {
+                    $message = 'Enter your full name and valid PUP student/faculty ID.';
+                } elseif (!array_key_exists($form['program'], ITECH_PROGRAMS)) {
+                    $message = 'Select your diploma program.';
+                } elseif (!is_valid_pup_email($form['email'])) {
+                    $message = 'Use a valid PUP institutional email address (@iskolarngbayan.pup.edu.ph or @pup.edu.ph).';
+                } elseif (strlen($password) < 8) {
+                    $message = 'Use a password with at least eight characters.';
+                } elseif (!$consent) {
+                    $message = 'Please accept the Data Privacy Notice to create an account.';
+                } else {
+                    $dup = $pdo->prepare('SELECT id FROM users WHERE email = ? OR student_id = ? LIMIT 1');
+                    $dup->execute([$form['email'], $form['student_id']]);
+                    if ($dup->fetch()) {
+                        $message = 'An account with that email or student/faculty ID already exists.';
+                    } else {
+                        $role = str_ends_with($form['email'], '@pup.edu.ph') ? 'faculty' : 'student';
+                        $hash = password_hash($password, PASSWORD_BCRYPT);
+                        $stmt = $pdo->prepare(
+                            'INSERT INTO users (full_name, student_id, program, email, password_hash, role, account_status) VALUES (?, ?, ?, ?, ?, ?, ?)'
+                        );
+                        $stmt->execute([$form['full_name'], $form['student_id'], $form['program'], $form['email'], $hash, $role, 'active']);
+                        $newId = (int) $pdo->lastInsertId();
+                        session_regenerate_id(true);
+                        $_SESSION['user_id'] = $newId;
+                        $_SESSION['user_role'] = $role;
+                        log_audit($newId, 'USER_REGISTERED', 'user', $newId, "Registered {$role} account");
+                        header('Location: ' . url($next));
+                        exit;
+                    }
                 }
             }
         } else {
-            $email = strtolower(trim((string) ($_POST['email'] ?? '')));
+            $form['email'] = strtolower(trim((string) ($_POST['email'] ?? '')));
             $password = (string) ($_POST['password'] ?? '');
 
-            if ($email === '' || $password === '') {
+            if ($form['email'] === '' || $password === '') {
                 $message = 'Enter your institutional email and password.';
             } else {
                 $stmt = $pdo->prepare('SELECT * FROM users WHERE email = ? LIMIT 1');
-                $stmt->execute([$email]);
+                $stmt->execute([$form['email']]);
                 $found = $stmt->fetch();
 
                 if (!$found || !verify_user_password($pdo, $found, $password)) {
                     $message = 'The email or password is incorrect.';
                 } elseif ($found['account_status'] !== 'active') {
-                    $message = 'This account is ' . e($found['account_status']) . '. Contact the repository office.';
+                    $message = 'This account is ' . (string) $found['account_status'] . '. Contact the repository office.';
                 } else {
                     session_regenerate_id(true);
                     $_SESSION['user_id'] = (int) $found['id'];
                     $_SESSION['user_role'] = $found['role'];
                     log_audit((int) $found['id'], 'USER_LOGIN', 'user', (int) $found['id'], 'Signed in via student/faculty portal');
-                    header('Location: ' . url('index.php'));
+                    header('Location: ' . url($next));
                     exit;
                 }
             }
@@ -126,36 +143,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <span><?= e($user['student_id']) ?> &middot; <?= e($user['program']) ?> (<?= e(ucfirst($user['role'])) ?>)</span>
                     <small><?= e($user['email']) ?></small>
                 </div>
+                <a class="auth-submit" href="<?= e(url('account.php')) ?>">My Account &amp; Download Requests</a>
                 <?php if (is_admin($user)): ?>
                     <a class="auth-submit" href="<?= e(url('admin/index.php')) ?>">Open Admin Dashboard</a>
                 <?php endif; ?>
-                <a class="auth-submit" href="<?= e(url('logout.php')) ?>">Sign out</a>
+                <a class="outline-button" style="justify-content:center;" href="<?= e(url('logout.php?token=' . urlencode(csrf_token()))) ?>">Sign out</a>
             </div>
         <?php else: ?>
-            <form method="post" action="<?= e(url('login.php?mode=' . $mode)) ?>">
+            <form method="post" action="<?= e(url('login.php?mode=' . $mode . ($next !== 'index.php' ? '&next=' . urlencode($next) : ''))) ?>">
                 <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
                 <input type="hidden" name="action" value="<?= e($mode) ?>">
+                <input type="hidden" name="next" value="<?= e($next) ?>">
 
                 <?php if ($mode === 'register'): ?>
                     <label>
                         <span>Full name</span>
                         <div class="field">
-                            <input name="full_name" autocomplete="name" placeholder="Juan M. Dela Cruz" required>
+                            <input name="full_name" autocomplete="name" value="<?= e($form['full_name']) ?>" placeholder="Juan M. Dela Cruz" required>
                         </div>
                     </label>
                     <label>
                         <span>Student / Faculty ID</span>
                         <div class="field">
-                            <input name="student_id" placeholder="2024-00000-MN-0" required>
+                            <input name="student_id" value="<?= e($form['student_id']) ?>" placeholder="2024-00000-MN-0" required>
                         </div>
                     </label>
                     <label>
                         <span>Diploma program</span>
                         <div class="field">
                             <select name="program" required>
-                                <option value="" disabled selected>Select your program</option>
+                                <option value="" disabled <?= $form['program'] === '' ? 'selected' : '' ?>>Select your program</option>
                                 <?php foreach (ITECH_PROGRAMS as $code => $label): ?>
-                                    <option value="<?= e($code) ?>"><?= e($code) ?> — <?= e($label) ?></option>
+                                    <option value="<?= e($code) ?>" <?= $form['program'] === $code ? 'selected' : '' ?>><?= e($label) ?></option>
                                 <?php endforeach; ?>
                             </select>
                         </div>
@@ -165,7 +184,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <label>
                     <span>Institutional email</span>
                     <div class="field">
-                        <input name="email" type="email" autocomplete="email" placeholder="name@iskolarngbayan.pup.edu.ph" required>
+                        <input name="email" type="email" autocomplete="email" value="<?= e($form['email']) ?>" placeholder="name@iskolarngbayan.pup.edu.ph" required>
                     </div>
                 </label>
 
@@ -203,12 +222,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </form>
 
             <div class="auth-links">
-                <?php if ($mode === 'login'): ?>
-                    <a href="<?= e(url('login.php?mode=register')) ?>">Register a new account</a>
-                <?php else: ?>
-                    <a href="<?= e(url('login.php?mode=login')) ?>">Return to sign in</a>
+                <?php if ($mode === 'login' && $selfRegEnabled): ?>
+                    <a href="<?= e(url('login.php?mode=register' . ($next !== 'index.php' ? '&next=' . urlencode($next) : ''))) ?>">Register a new account</a>
+                    <span>&middot;</span>
+                <?php elseif ($mode === 'register'): ?>
+                    <a href="<?= e(url('login.php?mode=login' . ($next !== 'index.php' ? '&next=' . urlencode($next) : ''))) ?>">Return to sign in</a>
+                    <span>&middot;</span>
                 <?php endif; ?>
-                <span>&middot;</span>
                 <a href="<?= e(url('admin/login.php')) ?>">Repository staff portal</a>
             </div>
         <?php endif; ?>

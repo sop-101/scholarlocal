@@ -62,18 +62,21 @@ if ($action === 'review') {
 
     $requestId = (int) ($_POST['request_id'] ?? 0);
     $newStatus = (string) ($_POST['status'] ?? '');
-    $reviewNote = trim((string) ($_POST['review_note'] ?? ''));
+    $reviewNote = mb_substr(trim((string) ($_POST['review_note'] ?? '')), 0, 500);
+    $returnSection = in_array((string) ($_POST['return_section'] ?? 'requests'), ['overview', 'requests'], true)
+        ? (string) $_POST['return_section']
+        : 'requests';
 
     if ($requestId <= 0 || !in_array($newStatus, ['pending', 'approved', 'denied'], true)) {
-        header('Location: ' . url('admin/index.php?section=requests&notice=invalid'));
+        header('Location: ' . url('admin/index.php?section=' . $returnSection . '&notice=invalid'));
         exit;
     }
 
     $upd = $pdo->prepare('UPDATE download_requests SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?');
-    $upd->execute([$newStatus, $reviewNote, (int) $user['id'], $requestId]);
+    $upd->execute([$newStatus, $reviewNote !== '' ? $reviewNote : null, (int) $user['id'], $requestId]);
 
     log_audit((int) $user['id'], 'DOWNLOAD_REQUEST_' . strtoupper($newStatus), 'download_request', $requestId, $reviewNote);
-    header('Location: ' . url('admin/index.php?section=requests&notice=updated'));
+    header('Location: ' . url('admin/index.php?section=' . $returnSection . '&notice=updated'));
     exit;
 }
 

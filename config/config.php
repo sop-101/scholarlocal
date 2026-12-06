@@ -8,17 +8,40 @@ declare(strict_types=1);
 
 define('APP_NAME', 'ScholarLocal');
 define('APP_SUBTITLE', 'PUP Institute of Technology');
-define('APP_VERSION', '1.0.0');
+define('APP_VERSION', '1.1.0');
 
-// Base URL path (leave empty '' if deployed at domain root, or '/scholarlocal' if in a subfolder)
-$scriptName = $_SERVER['SCRIPT_NAME'] ?? '';
-$basePath = '';
-if (strpos($scriptName, '/scholarlocal/') !== false) {
-    $basePath = '/scholarlocal';
+// Dynamically detect base URL path so the app works at domain root OR any subfolder
+$envBase = getenv('SCHOLARLOCAL_BASE_URL');
+if ($envBase !== false) {
+    $basePath = rtrim($envBase, '/');
+} else {
+    $basePath = '';
+    $appRoot = realpath(dirname(__DIR__));
+    $docRoot = isset($_SERVER['DOCUMENT_ROOT']) ? realpath((string) $_SERVER['DOCUMENT_ROOT']) : false;
+
+    if ($appRoot !== false && $docRoot !== false) {
+        $normApp = str_replace('\\', '/', $appRoot);
+        $normDoc = rtrim(str_replace('\\', '/', $docRoot), '/');
+        if ($normDoc !== '' && str_starts_with($normApp, $normDoc)) {
+            $rel = substr($normApp, strlen($normDoc));
+            $basePath = rtrim($rel, '/');
+        }
+    } elseif (!empty($_SERVER['SCRIPT_NAME'])) {
+        // Fallback for PHP built-in server or environments without DOCUMENT_ROOT
+        $scriptDir = str_replace('\\', '/', dirname((string) $_SERVER['SCRIPT_NAME']));
+        if (preg_match('#^(.*)/(admin|api)$#', $scriptDir, $m)) {
+            $basePath = rtrim($m[1], '/');
+        } else {
+            $basePath = rtrim($scriptDir, '/');
+        }
+        if ($basePath === '/' || $basePath === '.') {
+            $basePath = '';
+        }
+    }
 }
-define('BASE_URL', getenv('SCHOLARLOCAL_BASE_URL') ?: $basePath);
+define('BASE_URL', $basePath);
 
-// Database configuration: 'mysql' (recommended for cPanel/Hostinger/XAMPP) or 'sqlite' (zero-config)
+// Database configuration: 'sqlite' (zero-config default) or 'mysql' (recommended for cPanel/Hostinger/XAMPP)
 define('DB_DRIVER', getenv('SCHOLARLOCAL_DB_DRIVER') ?: 'sqlite');
 
 // MySQL / MariaDB credentials

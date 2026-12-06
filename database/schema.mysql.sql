@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS `studies` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_studies_slug` (`slug`),
   KEY `idx_studies_program_year` (`program`, `year`),
+  KEY `idx_studies_review_status` (`review_status`),
   CONSTRAINT `fk_studies_user` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -80,7 +81,8 @@ CREATE TABLE IF NOT EXISTS `audit_logs` (
   `ip_address` VARCHAR(45) NOT NULL DEFAULT '127.0.0.1',
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  KEY `idx_audit_created` (`created_at`)
+  KEY `idx_audit_created` (`created_at`),
+  CONSTRAINT `fk_audit_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- System settings table
@@ -93,7 +95,7 @@ CREATE TABLE IF NOT EXISTS `system_settings` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Seed accounts (SEED: prefix is automatically hashed with PHP PASSWORD_BCRYPT on first login)
-INSERT INTO `users` (`full_name`, `student_id`, `program`, `email`, `password_hash`, `role`, `account_status`) VALUES
+INSERT IGNORE INTO `users` (`full_name`, `student_id`, `program`, `email`, `password_hash`, `role`, `account_status`) VALUES
 ('Office of the Director', 'ADMIN-0001', 'STAFF', 'director@pup.edu.ph', 'SEED:Admin@2026!', 'super_admin', 'active'),
 ('Repository Office', 'ADMIN-0002', 'STAFF', 'repo.admin@pup.edu.ph', 'SEED:Admin@2026!', 'admin', 'active'),
 ('Instr. Marisol D. Payra', 'FAC-00105', 'DIT', 'prof.payra@pup.edu.ph', 'SEED:Faculty@2026!', 'faculty', 'active'),
@@ -101,7 +103,7 @@ INSERT INTO `users` (`full_name`, `student_id`, `program`, `email`, `password_ha
 ('Angela M. Reyes', '2024-00129-MN-0', 'DCET', 'angela.reyes@iskolarngbayan.pup.edu.ph', 'SEED:Student@2026!', 'student', 'active');
 
 -- Seed approved PUP ITECH studies
-INSERT INTO `studies` (`slug`, `title`, `authors`, `year`, `department`, `program`, `abstract`, `keywords`, `extracted_text`, `pdf_filename`, `file_status`, `review_status`, `view_count`) VALUES
+INSERT IGNORE INTO `studies` (`slug`, `title`, `authors`, `year`, `department`, `program`, `abstract`, `keywords`, `extracted_text`, `pdf_filename`, `file_status`, `review_status`, `view_count`) VALUES
 ('scholarlocal-tfidf-cosine-repository', 'ScholarLocal: A Web-Based Research Repository with TF-IDF and Cosine Similarity for PUP Institute of Technology Students', 'Baldomero, Kier Justine D., Carlos, Sebastian Paul S., Infante, Psalms D., Magpantay, Sopia Angela M., Saja, Vince Stanley P., Suarez, Elijah Joel P.', 2026, 'PUP Institute of Technology', 'DIT', 'This study develops ScholarLocal, a centralized web-based research repository exclusively for approved PUP Institute of Technology undergraduate capstone and thesis projects. The platform integrates automated PDF text extraction, stop-word removal, stemming, n-grams, TF-IDF vectorization, Cosine Similarity ranking, and Role-Based Access Control (RBAC) with dynamic PDF watermarking.', 'TF-IDF, Cosine Similarity, Research Repository, RBAC, NLP, PUP ITECH', 'TF-IDF vector space model cosine similarity research repository PUP ITECH capstone thesis PDF extraction OCR RBAC watermarking ISO 25010 SUS', 'study-01-scholarlocal-tfidf.pdf', 'available', 'approved', 214),
 ('iot-smart-hydroponics-monitoring-dit', 'IoT-Based Automated Nutrient and pH Monitoring System for Urban Hydroponics Using ESP32 and Machine Learning', 'Santos, Mark Anthony R., Villanueva, Nicole T., Bautista, Carlo J.', 2025, 'PUP Institute of Technology', 'DIT', 'An Internet of Things (IoT) monitoring and actuation system built on ESP32 microcontrollers to track pH, electrical conductivity, water temperature, and dissolved oxygen in urban hydroponic farms, paired with a lightweight machine learning anomaly detector.', 'IoT Systems, ESP32, Machine Learning, Hydroponics, Sensors', 'IoT smart hydroponics ESP32 pH electrical conductivity machine learning anomaly detection sensor telemetry dashboard', 'study-02-iot-hydroponics.pdf', 'available', 'approved', 168),
 ('solar-microgrid-load-forecasting-deet', 'Solar Microgrid Load Forecasting and Battery Dispatch Optimization for Campus Buildings', 'Diaz, Engr. Ramon C., Mendoza, Patricia L., Torres, Kevin G.', 2024, 'PUP Institute of Technology', 'DEET', 'This capstone evaluates time-series load forecasting and lithium-iron-phosphate battery dispatch scheduling for a campus solar photovoltaic microgrid, reducing peak grid demand by 23.4% across academic semesters.', 'Renewable Energy, Solar Microgrid, Load Forecasting, Battery Optimization', 'solar photovoltaic microgrid load forecasting battery dispatch optimization peak shaving campus energy management', 'study-03-solar-microgrid.pdf', 'available', 'approved', 142),
@@ -112,7 +114,7 @@ INSERT INTO `studies` (`slug`, `title`, `authors`, `year`, `department`, `progra
 ('document-workflow-tracking-domt', 'Digital Records Routing and Turnaround Analytics System for Academic Department Offices', 'Ocampo, Bianca S., Evangelista, Joshua R., Mercado, Trixie N.', 2023, 'PUP Institute of Technology', 'DOMT', 'Streamlines physical and digital memorandum routing, endorsement tracking, and turnaround-time reporting for university administrative offices using barcode-tagged dossiers.', 'Office Management, Records Tracking, Workflow Automation, Analytics', 'digital records routing turnaround analytics academic office management barcode document tracking', NULL, 'metadata-only', 'approved', 87);
 
 -- Seed system settings
-INSERT INTO `system_settings` (`setting_key`, `setting_value`, `description`) VALUES
+INSERT IGNORE INTO `system_settings` (`setting_key`, `setting_value`, `description`) VALUES
 ('public_repository_access', 'enabled', 'Allow visitors to browse approved study metadata and abstracts'),
 ('student_self_registration', 'enabled', 'Accept verified PUP institutional email accounts'),
 ('submission_review_required', 'enabled', 'Require administrator approval before publishing new studies'),

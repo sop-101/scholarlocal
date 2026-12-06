@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS download_requests (
 
 CREATE TABLE IF NOT EXISTS audit_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER DEFAULT NULL,
+  user_id INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE SET NULL,
   action TEXT NOT NULL,
   target_type TEXT NOT NULL DEFAULT '',
   target_id INTEGER DEFAULT NULL,
@@ -66,6 +66,30 @@ CREATE TABLE IF NOT EXISTS system_settings (
   description TEXT NOT NULL DEFAULT '',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Indexes matching MySQL schema
+CREATE INDEX IF NOT EXISTS idx_studies_program_year ON studies (program, year);
+CREATE INDEX IF NOT EXISTS idx_studies_review_status ON studies (review_status);
+CREATE INDEX IF NOT EXISTS idx_requests_user_study ON download_requests (user_id, study_id);
+CREATE INDEX IF NOT EXISTS idx_requests_status ON download_requests (status);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at);
+
+-- Keep updated_at in sync on UPDATE (parity with MySQL ON UPDATE CURRENT_TIMESTAMP)
+CREATE TRIGGER IF NOT EXISTS trg_studies_updated_at
+AFTER UPDATE ON studies
+FOR EACH ROW
+WHEN NEW.updated_at = OLD.updated_at
+BEGIN
+  UPDATE studies SET updated_at = CURRENT_TIMESTAMP WHERE id = OLD.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_settings_updated_at
+AFTER UPDATE ON system_settings
+FOR EACH ROW
+WHEN NEW.updated_at = OLD.updated_at
+BEGIN
+  UPDATE system_settings SET updated_at = CURRENT_TIMESTAMP WHERE setting_key = OLD.setting_key;
+END;
 
 INSERT OR IGNORE INTO users (full_name, student_id, program, email, password_hash, role, account_status) VALUES
 ('Office of the Director', 'ADMIN-0001', 'STAFF', 'director@pup.edu.ph', 'SEED:Admin@2026!', 'super_admin', 'active'),

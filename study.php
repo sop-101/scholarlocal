@@ -6,23 +6,42 @@ require_once __DIR__ . '/includes/tfidf.php';
 
 $pdo = get_db();
 $user = current_user();
-
 $studyId = (int) ($_GET['id'] ?? 0);
-$stmt = $pdo->prepare("SELECT * FROM studies WHERE id = ? AND review_status = 'approved' LIMIT 1");
-$stmt->execute([$studyId]);
-$study = $stmt->fetch();
 
-if (!$study) {
-    $study = $pdo->query("SELECT * FROM studies WHERE review_status = 'approved' ORDER BY id ASC LIMIT 1")->fetch();
+if (!$user && !is_setting_enabled('public_repository_access', true)) {
+    header('Location: ' . url('login.php?next=' . urlencode('study.php?id=' . $studyId)));
+    exit;
+}
+
+$study = null;
+if ($studyId > 0) {
+    if ($user && is_admin($user)) {
+        // Admins may preview pending/revision studies directly from the dashboard
+        $stmt = $pdo->prepare('SELECT * FROM studies WHERE id = ? LIMIT 1');
+    } else {
+        $stmt = $pdo->prepare("SELECT * FROM studies WHERE id = ? AND review_status = 'approved' LIMIT 1");
+    }
+    $stmt->execute([$studyId]);
+    $study = $stmt->fetch() ?: null;
 }
 
 if (!$study) {
     http_response_code(404);
-    exit('No studies available in the repository.');
+    require __DIR__ . '/404.php';
+    exit;
 }
 
-// Increment view counter
-$pdo->prepare('UPDATE studies SET view_count = view_count + 1 WHERE id = ?')->execute([(int) $study['id']]);
+// Increment view counter once per session for approved studies
+if ($study['review_status'] === 'approved') {
+    if (!isset($_SESSION['viewed_studies']) || !is_array($_SESSION['viewed_studies'])) {
+        $_SESSION['viewed_studies'] = [];
+    }
+    if (empty($_SESSION['viewed_studies'][$studyId])) {
+        $pdo->prepare('UPDATE studies SET view_count = view_count + 1 WHERE id = ?')->execute([$studyId]);
+        $_SESSION['viewed_studies'][$studyId] = true;
+        $study['view_count'] = (int) $study['view_count'] + 1;
+    }
+}
 
 // Check current user's latest download request for this study
 $downloadRequest = null;
@@ -39,6 +58,8 @@ $relatedMatches = tfidf_related_studies($allStudies, (int) $study['id'], 3);
 $keywords = array_values(array_filter(array_map('trim', explode(',', (string) $study['keywords']))));
 $reqStatus = $downloadRequest['status'] ?? null; // pending | approved | denied
 $hasFile = ($study['file_status'] === 'available' && !empty($study['pdf_filename']));
+$watermarkEnabled = is_setting_enabled('pdf_watermark_enabled', true);
+$canViewRealPdf = ($hasFile && $user !== null);
 
 $flash = '';
 if (isset($_GET['req'])) {
@@ -51,8 +72,12 @@ if (isset($_GET['req'])) {
     }
 }
 
+$loginNext = url('login.php?next=' . urlencode('study.php?id=' . (int) $study['id']));
 $pageTitle = $study['title'] . ' · ' . APP_NAME;
 $activeNav = 'browse';
+$extraScripts = $canViewRealPdf
+    ? '<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js" defer></script>'
+    : '';
 require __DIR__ . '/includes/header.php';
 ?>
 <main class="details-main">
@@ -64,6 +89,15 @@ require __DIR__ . '/includes/header.php';
             <span>/</span>
             Document details
         </p>
+
+        <?php if ($study['review_status'] !== 'approved'): ?>
+            <div class="download-request-message denied" style="margin-top:16px;">
+                <div>
+                    <strong>Administrator Preview &middot; Status: <?= e(ucfirst((string) $study['review_status'])) ?></strong>
+                    <span>This study is not visible to public visitors until its review status is set to Approved.</span>
+                </div>
+            </div>
+        <?php endif; ?>
 
         <section class="document-intro">
             <div class="document-type">UNDERGRADUATE CAPSTONE &middot; <?= (int) $study['year'] ?></div>
@@ -89,7 +123,7 @@ require __DIR__ . '/includes/header.php';
                     <?php if (!$hasFile): ?>
                         <button class="outline-button" disabled>Metadata only</button>
                     <?php elseif (!$user): ?>
-                        <a class="outline-button" href="<?= e(url('login.php')) ?>">
+                        <a class="outline-button" href="<?= e($loginNext) ?>">
                             <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
                             Sign in to request PDF
                         </a>
@@ -147,13 +181,18 @@ require __DIR__ . '/includes/header.php';
                     </form>
                 <?php endif; ?>
 
-                <div class="pdf-viewer" id="protectedPdfViewer">
+                <div
+                    class="pdf-viewer"
+                    id="protectedPdfViewer"
+                    data-pdf-url="<?= $canViewRealPdf ? e(url('api/view-pdf.php?study_id=' . (int) $study['id'])) : '' ?>"
+                    data-has-file="<?= $hasFile ? '1' : '0' ?>"
+                >
                     <div class="viewer-toolbar">
-                        <span><?= e($study['pdf_filename'] ?: ($study['slug'] . '.pdf')) ?></span>
+                        <span><?= e($study['pdf_filename'] ?: ($study['slug'] . ' (metadata only)')) ?></span>
                         <div class="viewer-controls">
-                            <button type="button" id="btnPrevPage" aria-label="Previous page">&lsaquo;</button>
-                            <span id="pdfPageLabel">1 / 86</span>
-                            <button type="button" id="btnNextPage" aria-label="Next page">&rsaquo;</button>
+                            <button type="button" id="btnPrevPage" aria-label="Previous page" <?= !$canViewRealPdf ? 'disabled' : '' ?>>&lsaquo;</button>
+                            <span id="pdfPageLabel">1 / 1</span>
+                            <button type="button" id="btnNextPage" aria-label="Next page" <?= !$canViewRealPdf ? 'disabled' : '' ?>>&rsaquo;</button>
                             <i></i>
                             <button type="button" id="btnZoomOut" aria-label="Zoom out">&minus;</button>
                             <span id="pdfZoomLabel">100%</span>
@@ -162,10 +201,14 @@ require __DIR__ . '/includes/header.php';
                     </div>
 
                     <div class="pdf-canvas">
-                        <?php if ($user): ?>
+                        <?php if ($user && $watermarkEnabled): ?>
                             <div class="pdf-watermark-overlay" aria-hidden="true">
                                 <span><?= e($user['student_id']) ?> &middot; <?= e($user['email']) ?> &middot; PUP ITECH</span>
                             </div>
+                        <?php endif; ?>
+
+                        <?php if ($canViewRealPdf): ?>
+                            <canvas id="pdfRenderCanvas" class="pdf-render-canvas" hidden></canvas>
                         <?php endif; ?>
 
                         <article class="pdf-page" id="pdfPagePreview">
@@ -183,10 +226,14 @@ require __DIR__ . '/includes/header.php';
                         </article>
                     </div>
 
-                    <?php if (!$user): ?>
+                    <?php if (!$hasFile): ?>
+                        <div class="pdf-locked-banner">
+                            <span>This record is archived as metadata-only; no full-text PDF is attached.</span>
+                        </div>
+                    <?php elseif (!$user): ?>
                         <div class="pdf-locked-banner">
                             <span>Full-text PDF viewing and downloads require a verified PUP ITECH session.</span>
-                            <a href="<?= e(url('login.php')) ?>">Sign in &rarr;</a>
+                            <a href="<?= e($loginNext) ?>">Sign in &rarr;</a>
                         </div>
                     <?php endif; ?>
                 </div>
@@ -203,8 +250,8 @@ require __DIR__ . '/includes/header.php';
                             <dd><?= (int) $study['year'] ?></dd>
                         </div>
                         <div>
-                            <dt>Document type</dt>
-                            <dd>Diploma Capstone / Thesis</dd>
+                            <dt>Views</dt>
+                            <dd><?= (int) $study['view_count'] ?></dd>
                         </div>
                     </dl>
                     <h3>Abstract</h3>

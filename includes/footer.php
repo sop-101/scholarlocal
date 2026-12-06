@@ -1,3 +1,6 @@
+<?php
+$extraScripts = $extraScripts ?? '';
+?>
     <footer>
         <div class="content-wrap footer-inner">
             <div>
@@ -8,6 +11,7 @@
         </div>
     </footer>
 </div>
+<?= $extraScripts ?>
 <script src="<?= e(url('assets/js/app.js')) ?>" defer></script>
 </body>
 </html>

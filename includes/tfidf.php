@@ -3,19 +3,42 @@ declare(strict_types=1);
 
 /**
  * TF-IDF and Cosine Similarity Engine for ScholarLocal
- * Supports stop-word removal, suffix normalization/stemming, and unigrams + bigrams.
+ * Supports diacritic folding, stop-word removal, suffix normalization/stemming, and unigrams + bigrams.
  */
 
-const STOP_WORDS = [
+const BASE_STOP_WORDS = [
     'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from',
     'has', 'have', 'in', 'into', 'is', 'it', 'its', 'of', 'on', 'or',
     'that', 'the', 'their', 'this', 'to', 'using', 'was', 'were', 'with',
+];
+
+const DOMAIN_STOP_WORDS = [
     'study', 'research', 'system', 'based', 'pup', 'itech', 'philippines',
 ];
+
+const STOP_WORDS = [
+    ...BASE_STOP_WORDS,
+    ...DOMAIN_STOP_WORDS,
+];
+
+function tfidf_fold_ascii(string $text): string
+{
+    $lower = mb_strtolower($text, 'UTF-8');
+    if (function_exists('iconv')) {
+        $trans = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $lower);
+        if (is_string($trans) && $trans !== '') {
+            return $trans;
+        }
+    }
+    return $lower;
+}
 
 function tfidf_normalize_token(string $token): string
 {
     $len = strlen($token);
+    if ($len > 5 && str_ends_with($token, 'ies')) {
+        return substr($token, 0, -3) . 'y';
+    }
     if ($len > 5 && str_ends_with($token, 'ing')) {
         return substr($token, 0, -3);
     }
@@ -25,7 +48,7 @@ function tfidf_normalize_token(string $token): string
     if ($len > 4 && str_ends_with($token, 'es')) {
         return substr($token, 0, -2);
     }
-    if ($len > 3 && str_ends_with($token, 's')) {
+    if ($len > 3 && str_ends_with($token, 's') && !str_ends_with($token, 'ss')) {
         return substr($token, 0, -1);
     }
     return $token;
@@ -35,15 +58,18 @@ function tfidf_normalize_token(string $token): string
  * Tokenize text into normalized unigrams and bigrams.
  * @return string[]
  */
-function tfidf_tokenize(string $text, bool $includeBigrams = true): array
+function tfidf_tokenize(string $text, bool $includeBigrams = true, bool $useDomainStopWords = true): array
 {
-    static $stopMap = null;
-    if ($stopMap === null) {
-        $stopMap = array_flip(STOP_WORDS);
+    static $fullStopMap = null;
+    static $baseStopMap = null;
+    if ($fullStopMap === null) {
+        $fullStopMap = array_flip(STOP_WORDS);
+        $baseStopMap = array_flip(BASE_STOP_WORDS);
     }
+    $stopMap = $useDomainStopWords ? $fullStopMap : $baseStopMap;
 
-    $lower = mb_strtolower($text, 'UTF-8');
-    $parts = preg_split('/[^a-z0-9]+/', $lower, -1, PREG_SPLIT_NO_EMPTY);
+    $folded = tfidf_fold_ascii($text);
+    $parts = preg_split('/[^a-z0-9]+/', $folded, -1, PREG_SPLIT_NO_EMPTY);
     if (!$parts) {
         return [];
     }
@@ -72,7 +98,7 @@ function tfidf_tokenize(string $text, bool $includeBigrams = true): array
  * Build weighted token list for a study record.
  * @return string[]
  */
-function tfidf_document_tokens(array $study): array
+function tfidf_document_tokens(array $study, bool $useDomainStopWords = true): array
 {
     $keywords = is_array($study['keywords'] ?? null)
         ? implode(' ', $study['keywords'])
@@ -90,7 +116,7 @@ function tfidf_document_tokens(array $study): array
         $study['extracted_text'] ?? '',
     ]);
 
-    return tfidf_tokenize($weightedText, true);
+    return tfidf_tokenize($weightedText, true, $useDomainStopWords);
 }
 
 /**
@@ -171,29 +197,47 @@ function tfidf_cosine_similarity(array $left, array $right): float
 }
 
 /**
- * Rank studies against a search query using TF-IDF and Cosine Similarity.
+ * Rank candidate studies against a search query using TF-IDF and Cosine Similarity.
+ * Optional $corpusStudies allows computing global IDF across the entire archive even when metadata filters narrow $studies.
+ *
  * @param array<int, array<string, mixed>> $studies
+ * @param array<int, array<string, mixed>>|null $corpusStudies
  * @return array<int, array{id: int|string, score: float}>
  */
-function tfidf_rank_studies(array $studies, string $query): array
+function tfidf_rank_studies(array $studies, string $query, ?array $corpusStudies = null): array
 {
     $query = trim($query);
     if ($query === '' || empty($studies)) {
         return [];
     }
 
-    $tokenSets = [];
-    foreach ($studies as $idx => $study) {
-        $tokenSets[$idx] = tfidf_document_tokens($study);
+    $useDomainStopWords = true;
+    $queryTokens = tfidf_tokenize($query, true, true);
+    // Fallback: if the user searched only domain stopwords (e.g. "PUP ITECH" or "research system"), retry without domain stopwords
+    if (empty($queryTokens)) {
+        $useDomainStopWords = false;
+        $queryTokens = tfidf_tokenize($query, true, false);
+        if (empty($queryTokens)) {
+            return [];
+        }
     }
 
-    $idf = tfidf_build_idf($tokenSets);
-    $queryTokens = tfidf_tokenize($query, true);
+    $idfSource = ($corpusStudies !== null && !empty($corpusStudies)) ? $corpusStudies : $studies;
+    $corpusTokenSets = [];
+    foreach ($idfSource as $idx => $doc) {
+        $corpusTokenSets[$idx] = tfidf_document_tokens($doc, $useDomainStopWords);
+    }
+    $idf = tfidf_build_idf($corpusTokenSets);
+
     $queryVector = tfidf_vectorize($queryTokens, $idf);
+    if (empty($queryVector)) {
+        return [];
+    }
 
     $results = [];
-    foreach ($studies as $idx => $study) {
-        $docVector = tfidf_vectorize($tokenSets[$idx], $idf);
+    foreach ($studies as $study) {
+        $docTokens = tfidf_document_tokens($study, $useDomainStopWords);
+        $docVector = tfidf_vectorize($docTokens, $idf);
         $score = tfidf_cosine_similarity($queryVector, $docVector);
         if ($score > 0.0) {
             $results[] = [

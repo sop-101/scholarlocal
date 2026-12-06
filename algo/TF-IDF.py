@@ -1,14 +1,15 @@
 """
 ScholarLocal - TF-IDF + Cosine Similarity (pure Python, no libraries needed)
 
-Same logic as src/lib/tfidf.ts in the ScholarLocal repo:
-  TF     = (times the word appears in the document) / (total words in the document)
+Mirrors includes/tfidf.php in the ScholarLocal PHP repository:
+  TF     = (times the token appears in the document) / (total tokens in the document)
   IDF    = ln((N + 1) / (df + 1)) + 1        N  = number of studies
-                                             df = number of studies that contain the word
+                                             df = number of studies that contain the token
   Weight = TF * IDF
   Cosine = (A . B) / (|A| * |B|)             1.0 = very similar, 0.0 = nothing in common
 """
 
+import argparse
 import math
 import re
 import unicodedata
@@ -26,42 +27,57 @@ class Study:
     authors: str = ""
     program: str = ""
     keywords: list = field(default_factory=list)
+    extracted_text: str = ""
 
 
-STOP_WORDS = {
-    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is",
-    "it", "of", "on", "or", "that", "the", "their", "this", "to", "using", "with",
+BASE_STOP_WORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from",
+    "has", "have", "in", "into", "is", "it", "its", "of", "on", "or",
+    "that", "the", "their", "this", "to", "using", "was", "were", "with",
 }
 
+DOMAIN_STOP_WORDS = {
+    "study", "research", "system", "based", "pup", "itech", "philippines",
+}
+
+STOP_WORDS = BASE_STOP_WORDS | DOMAIN_STOP_WORDS
+
 
 # ---------------------------------------------------------------------------
-# Step 1: Text -> tokens (words)
+# Step 1: Text -> tokens (unigrams + bigrams)
 # ---------------------------------------------------------------------------
 def normalize_token(token: str) -> str:
-    """Very simple stemming: systems -> system, tracking -> track."""
+    """Lightweight stemming matching includes/tfidf.php."""
+    if len(token) > 5 and token.endswith("ies"):
+        return token[:-3] + "y"
     if len(token) > 5 and token.endswith("ing"):
         return token[:-3]
     if len(token) > 4 and token.endswith("ed"):
         return token[:-2]
     if len(token) > 4 and token.endswith("es"):
         return token[:-2]
-    if len(token) > 3 and token.endswith("s"):
+    if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
         return token[:-1]
     return token
 
 
-def tokenize(text: str) -> list:
+def tokenize(text: str, include_bigrams: bool = True, use_domain_stopwords: bool = True) -> list:
     text = unicodedata.normalize("NFKD", text).lower()
     text = re.sub(r"[\u0300-\u036f]", "", text)      # remove accents
     words = re.split(r"[^a-z0-9]+", text)             # keep only letters/numbers
-    return [
+    stop_set = STOP_WORDS if use_domain_stopwords else BASE_STOP_WORDS
+    unigrams = [
         normalize_token(w)
         for w in words
-        if len(w) > 1 and w not in STOP_WORDS
+        if len(w) > 1 and w not in stop_set
     ]
+    if not include_bigrams or len(unigrams) < 2:
+        return unigrams
+    bigrams = [f"{unigrams[i]}_{unigrams[i + 1]}" for i in range(len(unigrams) - 1)]
+    return unigrams + bigrams
 
 
-def document_tokens(study: Study) -> list:
+def document_tokens(study: Study, use_domain_stopwords: bool = True) -> list:
     """Title counts 3x and keywords 2x, so they matter more than the abstract."""
     keywords = " ".join(study.keywords)
     text = " ".join([
@@ -70,8 +86,9 @@ def document_tokens(study: Study) -> list:
         study.abstract,
         study.authors,
         study.program,
+        study.extracted_text,
     ])
-    return tokenize(text)
+    return tokenize(text, include_bigrams=True, use_domain_stopwords=use_domain_stopwords)
 
 
 # ---------------------------------------------------------------------------
@@ -114,8 +131,8 @@ def cosine_similarity(left: dict, right: dict) -> float:
     return dot_product / (left_magnitude * right_magnitude)
 
 
-def build_vectors(studies: list):
-    token_sets = [document_tokens(s) for s in studies]
+def build_vectors(studies: list, use_domain_stopwords: bool = True):
+    token_sets = [document_tokens(s, use_domain_stopwords=use_domain_stopwords) for s in studies]
     idf = build_idf(token_sets)
     return idf, [vectorize(tokens, idf) for tokens in token_sets]
 
@@ -128,8 +145,16 @@ def rank_studies(studies: list, query: str) -> list:
     if not query.strip() or not studies:
         return []
 
-    idf, vectors = build_vectors(studies)
-    query_vector = vectorize(tokenize(query), idf)
+    use_domain = True
+    query_tokens = tokenize(query, include_bigrams=True, use_domain_stopwords=True)
+    if not query_tokens:
+        use_domain = False
+        query_tokens = tokenize(query, include_bigrams=True, use_domain_stopwords=False)
+        if not query_tokens:
+            return []
+
+    idf, vectors = build_vectors(studies, use_domain_stopwords=use_domain)
+    query_vector = vectorize(query_tokens, idf)
 
     results = [
         (study.id, cosine_similarity(query_vector, vector))
@@ -155,9 +180,13 @@ def build_related_study_index(studies: list, limit: int = 3) -> dict:
 
 
 # ---------------------------------------------------------------------------
-#to run the code "python algo\TF-IDF.py"
+# Run: python3 algo/TF-IDF.py --query "health web system"
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="ScholarLocal TF-IDF + Cosine Similarity demo")
+    parser.add_argument("--query", "-q", type=str, default=None, help="Search query (non-interactive)")
+    args = parser.parse_args()
+
     studies = [
         Study("1", "Barangay Health Awareness Web System",
               "A web system that shares health information for residents.",
@@ -171,7 +200,7 @@ if __name__ == "__main__":
     ]
     titles = {s.id: s.title for s in studies}
 
-    query = input("Search: ").strip() or "health web system"
+    query = args.query.strip() if args.query is not None else (input("Search: ").strip() or "health web system")
     print(f"\nResults for '{query}':")
     for study_id, score in rank_studies(studies, query):
         print(f"  {score:.4f}  {titles[study_id]}")

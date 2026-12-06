@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/settings.php';
 
 if (session_status() === PHP_SESSION_NONE) {
     $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
@@ -16,7 +17,7 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
-function e(?string $value): string
+function e(string|int|float|null $value): string
 {
     return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
@@ -26,6 +27,27 @@ function url(string $path = ''): string
     $base = rtrim(BASE_URL, '/');
     $clean = ltrim($path, '/');
     return $clean === '' ? ($base ?: '/') : "{$base}/{$clean}";
+}
+
+/**
+ * Validates a relative internal redirect target to prevent open-redirect vulnerabilities.
+ */
+function safe_redirect_path(?string $target, string $fallback = 'index.php'): string
+{
+    $target = trim((string) $target);
+    if ($target === '') {
+        return $fallback;
+    }
+    // Reject absolute URLs, protocol-relative URLs, or control characters
+    if (
+        str_contains($target, '://')
+        || str_starts_with($target, '//')
+        || str_starts_with($target, '\\')
+        || preg_match('/[\r\n]/', $target)
+    ) {
+        return $fallback;
+    }
+    return ltrim($target, '/');
 }
 
 function csrf_token(): string
@@ -126,8 +148,9 @@ function log_audit(int $userId, string $action, string $targetType = '', ?int $t
         $stmt = $pdo->prepare(
             'INSERT INTO audit_logs (user_id, action, target_type, target_id, details, ip_address) VALUES (?, ?, ?, ?, ?, ?)'
         );
-        $ip = $_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
-        $stmt->execute([$userId, $action, $targetType, $targetId, $details, $ip]);
+        $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '127.0.0.1');
+        $ip = substr($ip, 0, 45);
+        $stmt->execute([$userId, substr($action, 0, 80), substr($targetType, 0, 40), $targetId, mb_substr($details, 0, 255), $ip]);
     } catch (Throwable $ex) {
         // Non-fatal audit logging
     }

@@ -9,5 +9,5 @@ Options -Indexes
 # Protect sensitive directories
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    RewriteRule ^(config|database|includes|uploads)/ - [F,L]
+    RewriteRule ^(config|database|includes|uploads|algo)/ - [F,L]
 </IfModule>
