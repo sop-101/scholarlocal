@@ -11,16 +11,17 @@ if ($user && is_admin($user)) {
 
 $pdo = get_db();
 $message = '';
+$submittedEmail = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verify_csrf($_POST['csrf_token'] ?? '')) {
         $message = 'Session expired. Please refresh and try again.';
     } else {
-        $email = strtolower(trim((string) ($_POST['email'] ?? '')));
+        $submittedEmail = strtolower(trim((string) ($_POST['email'] ?? '')));
         $password = (string) ($_POST['password'] ?? '');
 
         $stmt = $pdo->prepare('SELECT * FROM users WHERE email = ? LIMIT 1');
-        $stmt->execute([$email]);
+        $stmt->execute([$submittedEmail]);
         $found = $stmt->fetch();
 
         if (!$found || !verify_user_password($pdo, $found, $password)) {
@@ -28,7 +29,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif (!in_array($found['role'], ['admin', 'super_admin'], true)) {
             $message = 'This account does not have repository administrator privileges.';
         } elseif ($found['account_status'] !== 'active') {
-            $message = 'This administrator account is suspended.';
+            $message = 'This administrator account is ' . (string) $found['account_status'] . '.';
         } else {
             session_regenerate_id(true);
             $_SESSION['user_id'] = (int) $found['id'];
@@ -77,7 +78,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <label>
                 <span>Staff email</span>
                 <div class="field">
-                    <input name="email" type="email" autocomplete="email" placeholder="repo.admin@pup.edu.ph" required>
+                    <input name="email" type="email" autocomplete="email" value="<?= e($submittedEmail) ?>" placeholder="repo.admin@pup.edu.ph" required>
                 </div>
             </label>
             <label>

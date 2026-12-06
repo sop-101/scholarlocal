@@ -9,26 +9,37 @@ $pdo = get_db();
 
 $section = (string) ($_GET['section'] ?? 'overview');
 $allowedSections = $isSuper
-    ? ['overview', 'requests', 'repository', 'users', 'settings']
+    ? ['overview', 'requests', 'repository', 'users', 'settings', 'audit']
     : ['overview', 'requests', 'repository'];
 if (!in_array($section, $allowedSections, true)) {
     $section = 'overview';
 }
 
 $notice = '';
+$noticeType = 'info';
 if (isset($_GET['notice'])) {
     $map = [
-        'updated' => 'Download request status updated.',
-        'saved'   => 'Research study saved and indexed for TF-IDF search.',
-        'invalid' => 'Please complete all required fields.',
-        'user_updated' => 'User account status updated.',
+        'updated'          => ['Download request status updated.', 'info'],
+        'saved'            => ['Research study saved and indexed for TF-IDF search.', 'info'],
+        'study_updated'    => ['Research study updated and re-indexed.', 'info'],
+        'status_updated'   => ['Study review status updated.', 'info'],
+        'deleted'          => ['Research study and attached file removed.', 'info'],
+        'user_updated'     => ['User account status updated.', 'info'],
+        'settings_updated' => ['System setting updated.', 'info'],
+        'invalid'          => ['Please complete all required fields.', 'error'],
+        'pdf_invalid'      => ['Uploaded file is not a valid PDF document.', 'error'],
+        'pdf_too_large'    => ['Uploaded PDF exceeds the 20 MB maximum file size.', 'error'],
     ];
-    $notice = $map[(string) $_GET['notice']] ?? '';
+    if (isset($map[(string) $_GET['notice']])) {
+        [$notice, $noticeType] = $map[(string) $_GET['notice']];
+    }
 }
 
-// Handle Super Admin user status toggle
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $isSuper && ($_POST['action'] ?? '') === 'toggle_user') {
-    if (verify_csrf($_POST['csrf_token'] ?? '')) {
+// Handle Super Admin POST actions (user status toggle & system settings toggle)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $isSuper && verify_csrf($_POST['csrf_token'] ?? '')) {
+    $postAction = (string) ($_POST['action'] ?? '');
+
+    if ($postAction === 'toggle_user') {
         $targetUserId = (int) ($_POST['user_id'] ?? 0);
         $newStatus = (string) ($_POST['account_status'] ?? 'active');
         if ($targetUserId > 0 && $targetUserId !== (int) $admin['id'] && in_array($newStatus, ['active', 'suspended'], true)) {
@@ -37,6 +48,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $isSuper && ($_POST['action'] ?? ''
             header('Location: ' . url('admin/index.php?section=users&notice=user_updated'));
             exit;
         }
+    }
+
+    if ($postAction === 'toggle_setting') {
+        $settingKey = trim((string) ($_POST['setting_key'] ?? ''));
+        $newValue = (string) ($_POST['setting_value'] ?? '');
+        if ($settingKey !== '' && set_setting($settingKey, $newValue)) {
+            log_audit((int) $admin['id'], 'SETTING_UPDATED', 'system_setting', null, "{$settingKey} => {$newValue}");
+            header('Location: ' . url('admin/index.php?section=settings&notice=settings_updated'));
+            exit;
+        }
+    }
+}
+
+// Optional study edit mode in Repository tab
+$editStudy = null;
+if ($section === 'repository' && !empty($_GET['edit'])) {
+    $editId = (int) $_GET['edit'];
+    if ($editId > 0) {
+        $eStmt = $pdo->prepare('SELECT * FROM studies WHERE id = ? LIMIT 1');
+        $eStmt->execute([$editId]);
+        $editStudy = $eStmt->fetch() ?: null;
     }
 }
 
@@ -53,6 +85,20 @@ $requests = $pdo->query(
 )->fetchAll();
 $usersList = $isSuper ? $pdo->query('SELECT id, full_name, student_id, program, email, role, account_status, created_at FROM users ORDER BY id DESC')->fetchAll() : [];
 $settings = $isSuper ? $pdo->query('SELECT * FROM system_settings ORDER BY setting_key ASC')->fetchAll() : [];
+$auditLogs = ($isSuper && $section === 'audit')
+    ? $pdo->query(
+        'SELECT a.*, u.full_name, u.email FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT 100'
+    )->fetchAll()
+    : [];
+
+$sectionTitles = [
+    'overview'   => 'Overview',
+    'requests'   => 'Download Requests',
+    'repository' => 'Repository & Upload',
+    'users'      => 'User Management',
+    'settings'   => 'System Settings',
+    'audit'      => 'Security Audit Logs',
+];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -91,16 +137,17 @@ $settings = $isSuper ? $pdo->query('SELECT * FROM system_settings ORDER BY setti
             <?php if ($isSuper): ?>
                 <a class="<?= $section === 'users' ? 'active' : '' ?>" href="<?= e(url('admin/index.php?section=users')) ?>">User management</a>
                 <a class="<?= $section === 'settings' ? 'active' : '' ?>" href="<?= e(url('admin/index.php?section=settings')) ?>">System settings</a>
+                <a class="<?= $section === 'audit' ? 'active' : '' ?>" href="<?= e(url('admin/index.php?section=audit')) ?>">Audit logs</a>
             <?php endif; ?>
         </nav>
-        <a class="admin-signout" href="<?= e(url('logout.php')) ?>">Sign out</a>
+        <a class="admin-signout" href="<?= e(url('logout.php?token=' . urlencode(csrf_token()))) ?>">Sign out</a>
     </aside>
 
     <section class="admin-content">
         <header class="admin-topbar">
             <div>
                 <p class="eyebrow maroon"><?= $isSuper ? 'SYSTEM GOVERNANCE' : 'REPOSITORY MANAGEMENT' ?></p>
-                <h1><?= e(ucfirst($section)) ?></h1>
+                <h1><?= e($sectionTitles[$section] ?? ucfirst($section)) ?></h1>
             </div>
             <div class="admin-profile">
                 <span>
@@ -112,7 +159,7 @@ $settings = $isSuper ? $pdo->query('SELECT * FROM system_settings ORDER BY setti
         </header>
 
         <?php if ($notice !== ''): ?>
-            <div class="admin-notice"><?= e($notice) ?></div>
+            <div class="admin-notice <?= e($noticeType) ?>" role="status"><?= e($notice) ?></div>
         <?php endif; ?>
 
         <?php if ($section === 'overview'): ?>
@@ -168,7 +215,7 @@ $settings = $isSuper ? $pdo->query('SELECT * FROM system_settings ORDER BY setti
                             <tr>
                                 <th>Requested document</th>
                                 <th>Requester</th>
-                                <th>Purpose</th>
+                                <th>Purpose &amp; Note</th>
                                 <th>Requested</th>
                                 <th>Status</th>
                                 <th>Action</th>
@@ -188,7 +235,12 @@ $settings = $isSuper ? $pdo->query('SELECT * FROM system_settings ORDER BY setti
                                             <strong><?= e($req['full_name']) ?></strong>
                                             <small><?= e($req['student_id']) ?></small>
                                         </td>
-                                        <td><?= e($req['purpose']) ?></td>
+                                        <td>
+                                            <?= e($req['purpose']) ?>
+                                            <?php if (!empty($req['review_note'])): ?>
+                                                <small>Review note: <?= e($req['review_note']) ?></small>
+                                            <?php endif; ?>
+                                        </td>
                                         <td><?= e(date('M j, Y g:i A', strtotime((string) $req['created_at']))) ?></td>
                                         <td><span class="status <?= e($req['status']) ?>"><?= e($req['status']) ?></span></td>
                                         <td>
@@ -196,7 +248,9 @@ $settings = $isSuper ? $pdo->query('SELECT * FROM system_settings ORDER BY setti
                                                 <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
                                                 <input type="hidden" name="action" value="review">
                                                 <input type="hidden" name="request_id" value="<?= (int) $req['id'] ?>">
+                                                <input type="hidden" name="return_section" value="<?= e($section) ?>">
                                                 <?php if ($req['status'] === 'pending'): ?>
+                                                    <input class="admin-inline-note" type="text" name="review_note" maxlength="255" placeholder="Optional note">
                                                     <button class="approve-action" type="submit" name="status" value="approved">Approve</button>
                                                     <button class="deny-action" type="submit" name="status" value="denied">Deny</button>
                                                 <?php else: ?>
@@ -218,45 +272,60 @@ $settings = $isSuper ? $pdo->query('SELECT * FROM system_settings ORDER BY setti
                 <div class="panel-heading">
                     <div>
                         <p class="eyebrow maroon">AUTOMATED TF-IDF INDEXING</p>
-                        <h2>Publish new research study</h2>
+                        <h2><?= $editStudy ? 'Edit research study' : 'Publish new research study' ?></h2>
                     </div>
+                    <?php if ($editStudy): ?>
+                        <a class="outline-button" href="<?= e(url('admin/index.php?section=repository')) ?>">Cancel edit</a>
+                    <?php endif; ?>
                 </div>
                 <form class="admin-form-grid" method="post" action="<?= e(url('api/study-save.php')) ?>" enctype="multipart/form-data">
                     <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                    <?php if ($editStudy): ?>
+                        <input type="hidden" name="study_id" value="<?= (int) $editStudy['id'] ?>">
+                    <?php endif; ?>
                     <label class="full">
                         Study Title
-                        <input name="title" type="text" required placeholder="Full approved capstone or thesis title">
+                        <input name="title" type="text" required value="<?= e($editStudy['title'] ?? '') ?>" placeholder="Full approved capstone or thesis title">
                     </label>
                     <label>
                         Authors
-                        <input name="authors" type="text" required placeholder="Surname, First M., ...">
+                        <input name="authors" type="text" required value="<?= e($editStudy['authors'] ?? '') ?>" placeholder="Surname, First M., ...">
                     </label>
                     <label>
                         Diploma Program
                         <select name="program" required>
                             <?php foreach (ITECH_PROGRAMS as $code => $label): ?>
-                                <option value="<?= e($code) ?>"><?= e($label) ?></option>
+                                <option value="<?= e($code) ?>" <?= (($editStudy['program'] ?? '') === $code) ? 'selected' : '' ?>><?= e($label) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </label>
                     <label>
                         Publication Year
-                        <input name="year" type="number" min="1904" max="2100" value="<?= date('Y') ?>" required>
+                        <input name="year" type="number" min="1904" max="2100" value="<?= (int) ($editStudy['year'] ?? date('Y')) ?>" required>
                     </label>
                     <label>
+                        Review Status
+                        <select name="review_status">
+                            <?php $curStatus = (string) ($editStudy['review_status'] ?? 'approved'); ?>
+                            <option value="approved" <?= $curStatus === 'approved' ? 'selected' : '' ?>>Approved (Public)</option>
+                            <option value="pending" <?= $curStatus === 'pending' ? 'selected' : '' ?>>Pending Review</option>
+                            <option value="revision" <?= $curStatus === 'revision' ? 'selected' : '' ?>>Needs Revision</option>
+                        </select>
+                    </label>
+                    <label class="full">
                         Keywords (comma-separated)
-                        <input name="keywords" type="text" placeholder="TF-IDF, IoT, Machine Learning">
+                        <input name="keywords" type="text" value="<?= e($editStudy['keywords'] ?? '') ?>" placeholder="TF-IDF, IoT, Machine Learning">
                     </label>
                     <label class="full">
                         Abstract
-                        <textarea name="abstract" required placeholder="Enter the study abstract for TF-IDF indexing and preview..."></textarea>
+                        <textarea name="abstract" required placeholder="Enter the study abstract for TF-IDF indexing and preview..."><?= e($editStudy['abstract'] ?? '') ?></textarea>
                     </label>
                     <label class="full">
-                        Full-Text PDF (optional, max 20 MB — text is automatically extracted for search)
+                        Full-Text PDF (<?= $editStudy && !empty($editStudy['pdf_filename']) ? 'leave empty to keep ' . e($editStudy['pdf_filename']) : 'optional, max 20 MB — text is automatically extracted for search' ?>)
                         <input name="pdf_file" type="file" accept="application/pdf">
                     </label>
                     <div class="full">
-                        <button class="save-settings" type="submit">Publish &amp; Index Study</button>
+                        <button class="save-settings" type="submit"><?= $editStudy ? 'Save Changes & Re-Index' : 'Publish & Index Study' ?></button>
                     </div>
                 </form>
             </section>
@@ -275,8 +344,10 @@ $settings = $isSuper ? $pdo->query('SELECT * FROM system_settings ORDER BY setti
                                 <th>Repository record</th>
                                 <th>Program</th>
                                 <th>Year</th>
+                                <th>Review</th>
                                 <th>File</th>
                                 <th>Views</th>
+                                <th>Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -288,8 +359,29 @@ $settings = $isSuper ? $pdo->query('SELECT * FROM system_settings ORDER BY setti
                                     </td>
                                     <td><?= e($s['program']) ?></td>
                                     <td><?= (int) $s['year'] ?></td>
+                                    <td><span class="status <?= e($s['review_status']) ?>"><?= e($s['review_status']) ?></span></td>
                                     <td><span class="status <?= e($s['file_status']) ?>"><?= e($s['file_status']) ?></span></td>
                                     <td><?= (int) $s['view_count'] ?></td>
+                                    <td>
+                                        <div class="request-actions">
+                                            <a class="table-link-btn" href="<?= e(url('admin/index.php?section=repository&edit=' . (int) $s['id'])) ?>">Edit</a>
+                                            <?php if ($s['review_status'] !== 'approved'): ?>
+                                                <form method="post" action="<?= e(url('api/study-action.php')) ?>">
+                                                    <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                                                    <input type="hidden" name="action" value="set_status">
+                                                    <input type="hidden" name="study_id" value="<?= (int) $s['id'] ?>">
+                                                    <input type="hidden" name="review_status" value="approved">
+                                                    <button class="approve-action" type="submit">Approve</button>
+                                                </form>
+                                            <?php endif; ?>
+                                            <form method="post" action="<?= e(url('api/study-action.php')) ?>" data-confirm="Delete this study and any attached PDF?">
+                                                <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                                                <input type="hidden" name="action" value="delete">
+                                                <input type="hidden" name="study_id" value="<?= (int) $s['id'] ?>">
+                                                <button class="deny-action" type="submit">Delete</button>
+                                            </form>
+                                        </div>
+                                    </td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>
@@ -336,7 +428,7 @@ $settings = $isSuper ? $pdo->query('SELECT * FROM system_settings ORDER BY setti
                                                 <input type="hidden" name="action" value="toggle_user">
                                                 <input type="hidden" name="user_id" value="<?= (int) $u['id'] ?>">
                                                 <input type="hidden" name="account_status" value="<?= $u['account_status'] === 'active' ? 'suspended' : 'active' ?>">
-                                                <button type="submit"><?= $u['account_status'] === 'active' ? 'Suspend' : 'Activate' ?></button>
+                                                <button class="<?= $u['account_status'] === 'active' ? 'deny-action' : 'approve-action' ?>" type="submit"><?= $u['account_status'] === 'active' ? 'Suspend' : 'Activate' ?></button>
                                             </form>
                                         <?php else: ?>
                                             <span>Current</span>
@@ -360,18 +452,73 @@ $settings = $isSuper ? $pdo->query('SELECT * FROM system_settings ORDER BY setti
                 </div>
                 <div class="settings-list">
                     <?php foreach ($settings as $set): ?>
+                        <?php $isEnabled = strtolower((string) $set['setting_value']) === 'enabled'; ?>
                         <div class="setting-row">
                             <div>
                                 <strong><?= e(ucwords(str_replace('_', ' ', $set['setting_key']))) ?></strong>
                                 <small><?= e($set['description']) ?></small>
                             </div>
-                            <span class="status <?= e($set['setting_value']) ?>"><?= e($set['setting_value']) ?></span>
+                            <form class="setting-toggle-form" method="post" action="<?= e(url('admin/index.php?section=settings')) ?>">
+                                <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                                <input type="hidden" name="action" value="toggle_setting">
+                                <input type="hidden" name="setting_key" value="<?= e($set['setting_key']) ?>">
+                                <input type="hidden" name="setting_value" value="<?= $isEnabled ? 'disabled' : 'enabled' ?>">
+                                <span class="status <?= $isEnabled ? 'enabled' : 'suspended' ?>"><?= e($set['setting_value']) ?></span>
+                                <button class="<?= $isEnabled ? 'deny-action' : 'approve-action' ?>" type="submit">
+                                    <?= $isEnabled ? 'Disable' : 'Enable' ?>
+                                </button>
+                            </form>
                         </div>
                     <?php endforeach; ?>
                 </div>
             </section>
         <?php endif; ?>
+
+        <?php if ($isSuper && $section === 'audit'): ?>
+            <section class="admin-panel">
+                <div class="panel-heading">
+                    <div>
+                        <p class="eyebrow maroon">RBAC &amp; SECURITY TELEMETRY</p>
+                        <h2>Recent audit logs (last 100 events)</h2>
+                    </div>
+                </div>
+                <div class="admin-table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Timestamp</th>
+                                <th>Actor</th>
+                                <th>Action</th>
+                                <th>Target</th>
+                                <th>Details</th>
+                                <th>IP</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php if (empty($auditLogs)): ?>
+                                <tr><td class="empty-table" colspan="6">No audit events recorded yet.</td></tr>
+                            <?php else: ?>
+                                <?php foreach ($auditLogs as $log): ?>
+                                    <tr>
+                                        <td><?= e(date('M j, Y g:i A', strtotime((string) $log['created_at']))) ?></td>
+                                        <td>
+                                            <strong><?= e($log['full_name'] ?: 'System / Deleted User') ?></strong>
+                                            <?php if (!empty($log['email'])): ?><small><?= e($log['email']) ?></small><?php endif; ?>
+                                        </td>
+                                        <td><span class="status"><?= e($log['action']) ?></span></td>
+                                        <td><?= e($log['target_type'] . ($log['target_id'] ? ' #' . $log['target_id'] : '')) ?></td>
+                                        <td><?= e($log['details']) ?></td>
+                                        <td><?= e($log['ip_address']) ?></td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        <?php endif; ?>
     </section>
 </main>
+<script src="<?= e(url('assets/js/app.js')) ?>" defer></script>
 </body>
 </html>
