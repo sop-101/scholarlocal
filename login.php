@@ -1,136 +1,3 @@
-<?php
-declare(strict_types=1);
-
-require_once __DIR__ . '/includes/auth.php';
-
-$pdo = get_db();
-$user = current_user();
-$selfRegEnabled = is_setting_enabled('student_self_registration', true);
-$mode = (($_GET['mode'] ?? 'login') === 'register' && $selfRegEnabled) ? 'register' : 'login';
-$next = safe_redirect_path((string) ($_GET['next'] ?? $_POST['next'] ?? ''), 'index.php');
-$message = '';
-$messageType = 'error';
-
-// Preserve form inputs across validation errors
-$form = [
-    'full_name'  => '',
-    'student_id' => '',
-    'program'    => '',
-    'email'      => '',
-];
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!verify_csrf($_POST['csrf_token'] ?? '')) {
-        $message = 'Session expired. Please refresh and try again.';
-    } else {
-        $action = (string) ($_POST['action'] ?? 'login');
-
-        if ($action === 'register') {
-            if (!$selfRegEnabled) {
-                $mode = 'login';
-                $message = 'Self-registration is currently disabled by the repository administrator.';
-            } else {
-                $mode = 'register';
-                $form['full_name'] = trim((string) ($_POST['full_name'] ?? ''));
-                $form['student_id'] = strtoupper(trim((string) ($_POST['student_id'] ?? '')));
-                $form['program'] = (string) ($_POST['program'] ?? '');
-                $form['email'] = strtolower(trim((string) ($_POST['email'] ?? '')));
-                $password = (string) ($_POST['password'] ?? '');
-                $consent = !empty($_POST['privacy_consent']);
-
-                if (mb_strlen($form['full_name']) < 3 || mb_strlen($form['student_id']) < 5) {
-                    $message = 'Enter your full name and valid PUP student/faculty ID.';
-                } elseif (!array_key_exists($form['program'], ITECH_PROGRAMS)) {
-                    $message = 'Select your diploma program.';
-                } elseif (!is_valid_pup_email($form['email'])) {
-                    $message = 'Use a valid PUP institutional email address (@iskolarngbayan.pup.edu.ph or @pup.edu.ph).';
-                } elseif (strlen($password) < 8) {
-                    $message = 'Use a password with at least eight characters.';
-                } elseif (!$consent) {
-                    $message = 'Please accept the Data Privacy Notice to create an account.';
-                } else {
-                    $dup = $pdo->prepare('SELECT id FROM users WHERE email = ? OR student_id = ? LIMIT 1');
-                    $dup->execute([$form['email'], $form['student_id']]);
-                    if ($dup->fetch()) {
-                        $message = 'An account with that email or student/faculty ID already exists.';
-                    } else {
-                        $role = str_ends_with($form['email'], '@pup.edu.ph') ? 'faculty' : 'student';
-                        $hash = password_hash($password, PASSWORD_BCRYPT);
-                        $stmt = $pdo->prepare(
-                            'INSERT INTO users (full_name, student_id, program, email, password_hash, role, account_status) VALUES (?, ?, ?, ?, ?, ?, ?)'
-                        );
-                        $stmt->execute([$form['full_name'], $form['student_id'], $form['program'], $form['email'], $hash, $role, 'active']);
-                        $newId = (int) $pdo->lastInsertId();
-                        session_regenerate_id(true);
-                        $_SESSION['user_id'] = $newId;
-                        $_SESSION['user_role'] = $role;
-                        log_audit($newId, 'USER_REGISTERED', 'user', $newId, "Registered {$role} account");
-                        header('Location: ' . url($next));
-                        exit;
-                    }
-                }
-            }
-        } else {
-            $form['email'] = strtolower(trim((string) ($_POST['email'] ?? '')));
-            $password = (string) ($_POST['password'] ?? '');
-
-            if ($form['email'] === '' || $password === '') {
-                $message = 'Enter your institutional email and password.';
-            } else {
-                $stmt = $pdo->prepare('SELECT * FROM users WHERE email = ? LIMIT 1');
-                $stmt->execute([$form['email']]);
-                $found = $stmt->fetch();
-
-                if (!$found || !verify_user_password($pdo, $found, $password)) {
-                    $message = 'The email or password is incorrect.';
-                } elseif ($found['account_status'] !== 'active') {
-                    $message = 'This account is ' . (string) $found['account_status'] . '. Contact the repository office.';
-                } else {
-                    session_regenerate_id(true);
-                    $_SESSION['user_id'] = (int) $found['id'];
-                    $_SESSION['user_role'] = $found['role'];
-                    log_audit((int) $found['id'], 'USER_LOGIN', 'user', (int) $found['id'], 'Signed in via student/faculty portal');
-                    header('Location: ' . url($next));
-                    exit;
-                }
-            }
-        }
-    }
-}
-?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?= $mode === 'register' ? 'Register' : 'Sign in' ?> · <?= e(APP_NAME) ?></title>
-    <link rel="icon" type="image/svg+xml" href="<?= e(url('assets/images/favicon.svg')) ?>">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="<?= e(url('assets/css/style.css')) ?>">
-</head>
-<body>
-<main class="auth-main">
-    <div class="watermark">
-        <img class="seal seal-large" src="<?= e(url('assets/images/scholarlocal-logo.png')) ?>" alt="" aria-hidden="true">
-    </div>
-    <section class="auth-card">
-        <a class="auth-brand" href="<?= e(url('index.php')) ?>">
-            <img class="seal" src="<?= e(url('assets/images/scholarlocal-logo.png')) ?>" alt="ScholarLocal logo" width="48" height="48">
-            <span>
-                <strong>ScholarLocal</strong>
-                <small>PUP Research Repository</small>
-            </span>
-        </a>
-
-        <div class="auth-heading">
-            <p class="eyebrow maroon">SECURE INSTITUTIONAL ACCESS</p>
-            <h1><?= $user ? 'Account active' : ($mode === 'login' ? 'Welcome back' : 'Create your account') ?></h1>
-            <p>
-                <?= $user
-                    ? 'Signed in as ' . e($user['full_name']) . '.'
-                    : ($mode === 'login'
                         ? 'Sign in to view full PDFs and track download requests.'
                         : 'Register using your PUP institutional credentials.') ?>
             </p>
@@ -192,6 +59,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <span>Password</span>
                     <div class="field">
                         <input name="password" type="password" minlength="8" autocomplete="<?= $mode === 'login' ? 'current-password' : 'new-password' ?>" placeholder="At least 8 characters" required>
+                        <button type="button" class="toggle-password" aria-label="Show password" aria-pressed="false">
+                            <svg class="icon-eye" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/>
+                                <circle cx="12" cy="12" r="3"/>
+                            </svg>
+                            <svg class="icon-eye-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none">
+                                <path d="M17.94 17.94A10.9 10.9 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.06-5.94"/>
+                                <path d="M9.9 4.24A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/>
+                                <path d="M1 1l22 22"/>
+                            </svg>
+                        </button>
                     </div>
                 </label>
 
@@ -236,5 +114,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <p class="security-note">Student sessions and repository staff access are kept separate.</p>
     </section>
 </main>
-</body>
-</html>
+
+<script>
+document.querySelectorAll('.toggle-password').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+        var input = btn.parentElement.querySelector('input');
+        var show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+        btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+        btn.querySelector('.icon-eye').style.display = show ? 'none' : '';
+        btn.querySelector('.icon-eye-off').style.display = show ? '' : 'none';
+    });
